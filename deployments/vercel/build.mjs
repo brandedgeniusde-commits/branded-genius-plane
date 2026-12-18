@@ -16,7 +16,8 @@
  *
  * Environment:
  *   PLANE_API_ORIGIN   required, https origin of the API project (e.g. https://plane-api.vercel.app)
- *   PLANE_PUBLIC_URL   public origin of this project; defaults to https://$VERCEL_URL
+ *   PLANE_PUBLIC_URL   public origin of this project; defaults to the project's production domain
+ *                      (production) or the deployment's own URL (previews)
  *   VITE_LIVE_BASE_URL optional origin of a live collaboration server; without it, pages are
  *                      edited without real-time co-editing (VITE_LIVE_ENABLED=0)
  *   Any other VITE_* variable is passed to the builds unchanged.
@@ -52,9 +53,12 @@ function run(command, env) {
 }
 
 const apiOrigin = origin("PLANE_API_ORIGIN", process.env.PLANE_API_ORIGIN || fail("PLANE_API_ORIGIN is not set"));
+// A production deployment's own URL is behind Vercel's login, so Spaces could not reach the API through it.
+const vercelHost =
+  (process.env.VERCEL_ENV === "production" && process.env.VERCEL_PROJECT_PRODUCTION_URL) || process.env.VERCEL_URL;
 const publicUrl = origin(
   "PLANE_PUBLIC_URL",
-  process.env.PLANE_PUBLIC_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost")
+  process.env.PLANE_PUBLIC_URL || (vercelHost ? `https://${vercelHost}` : "http://localhost")
 );
 const liveConfigured = Boolean((process.env.VITE_LIVE_BASE_URL || "").trim());
 
