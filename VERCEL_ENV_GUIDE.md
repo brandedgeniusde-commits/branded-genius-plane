@@ -61,6 +61,7 @@ Supabase project with its own values. Mark every secret as **Sensitive** (Vercel
 | `CORS_ALLOWED_ORIGINS`                                        | `https://tasks.brandedgenius.de` (also used as CSRF trusted origins) |         |
 | `ALLOWED_HOSTS`                                               | `tasks-api.brandedgenius.de,tasks.brandedgenius.de`                  |         |
 | `NUM_PROXIES`                                                 | `1` (verify after deploy: DEPLOYMENT_GUIDE.md §8)                    |         |
+| `LIVE_BASE_PATH`                                              | `/live/` (unused until a live server exists)                         |         |
 | `LIVE_SERVER_SECRET_KEY`                                      | from `.env.production` (unused until a live server exists)           | **yes** |
 | `ENABLE_SIGNUP`                                               | `0` (invitation only)                                                |         |
 | `ENABLE_EMAIL_PASSWORD`                                       | `1`                                                                  |         |

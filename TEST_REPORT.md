@@ -10,10 +10,10 @@ Nothing here was tested against a real Supabase project or a real Vercel deploym
 
 Run in both modes against Postgres 15.7, with the environment the repository's `docker-compose-test.yml` gives the suite (`WEB_URL`, base URLs, `EMAIL_HOST`, RabbitMQ for the Redis mode, …), split into three processes per mode, 2,203 tests each.
 
-| Mode                       | Settings                                                                 | Result                                                                                                                                                                                 |
-| -------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Docker default (unchanged) | Redis cache, Celery, RabbitMQ                                            | 2,197 passed, 6 failed                                                                                                                                                                 |
-| Vercel + Supabase          | `CACHE_BACKEND=database`, `TASK_QUEUE_BACKEND=database`, no Redis at all | 2,176 passed, 27 failed; the 21 `test_redis.py` failures were then fixed and those files re-run in both modes (55 passed with the database backend, 28 with Redis), leaving the same 6 |
+| Mode                       | Settings                                                                 | Result                                                              |
+| -------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| Docker default (unchanged) | Redis cache, Celery, RabbitMQ                                            | 2,197 passed, 6 failed                                              |
+| Vercel + Supabase          | `CACHE_BACKEND=database`, `TASK_QUEUE_BACKEND=database`, no Redis at all | 2,198 passed, 6 failed (full re-run of the final code, 2,204 tests) |
 
 The 6 failures are identical in both modes and also fail on the unmodified upstream commit `488355438d` in the same environment, so they are not caused by this work: `test_generic_asset_patch_scope` (2, 403 "You don't have access to this asset"), `test_static_asset_disposition_app` (2, 404), `test_module_reorder` (1, the test compares a UUID with a string), `test_undecorated_action_authz_app` (1, 404 instead of 403).
 
@@ -192,3 +192,10 @@ Compared the repository with Vercel's published builder source (`vercel/vercel`,
 | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | `apps/api/pyproject.toml` `required-version = "==0.12.21"` | Vercel installs with its own uv (0.13.5 in that source). Reproduced locally: uv 0.13.5 exits with "Required uv version `==0.12.21` does not match the running version". | `>=0.12.21`; uv 0.12.21 and 0.13.5 both accept the unchanged lock file |
 | `package.json` `engines.node` `>=22.22.0`                  | Vercel takes the newest major in the range (26.x), whatever the project setting says; Plane is built and tested on Node 22.                                             | `>=22.22.0 <23`                                                        |
+
+Both production builds then ran from a clean export of the committed files:
+
+| Build    | How                                                                                                                                                          | Result                                                                                                                                                                    |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Frontend | `pnpm install --frozen-lockfile` (pnpm 11.10.0) and `node deployments/vercel/build.mjs`, no build cache                                                      | ✅ exit 0; 0 missing files for web, God mode and Spaces; routes and the Spaces function as in §5; no secret values in 1,081 output files                                  |
+| Backend  | Linux, Python 3.12, uv 0.13.5 with Vercel's flags (`uv sync --no-dev --frozen`), then `bin/vercel_build.py` with `PLANE_MIGRATE_ON_BUILD=0`, `collectstatic` | ✅ exit 0; refuses a database with pending migrations; environment 211 MB (limit 500 MB); `/` 200, `/api/instances/` 200, task runner without token 401, unknown host 400 |
