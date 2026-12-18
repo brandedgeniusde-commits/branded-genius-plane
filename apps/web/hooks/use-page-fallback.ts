@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { EditorRefApi, CollaborationState } from "@plane/editor";
 // plane editor
 import { convertBinaryDataToBase64String, getBinaryDataFromDocumentEditorHTMLString } from "@plane/editor";
+import { LIVE_ENABLED } from "@plane/constants";
 // plane types
 import type { TDocumentPayload } from "@plane/types";
 // hooks
@@ -21,6 +22,8 @@ type TArgs = {
   updatePageDescription: (data: TDocumentPayload) => Promise<void>;
   page: TPageInstance;
 };
+
+const NO_LIVE_AUTO_SAVE_INTERVAL = 10000;
 
 export const usePageFallback = (args: TArgs) => {
   const { editorRef, fetchPageDescription, collaborationState, updatePageDescription, page } = args;
@@ -37,7 +40,7 @@ export const usePageFallback = (args: TArgs) => {
     if (!editor) return;
 
     // Show toast notification when fallback mechanism kicks in (only once)
-    if (!hasShownFallbackToast.current) {
+    if (LIVE_ENABLED && !hasShownFallbackToast.current) {
       console.warn("Websocket Connection lost, your changes are being saved using backup mechanism.");
       hasShownFallbackToast.current = true;
     }
@@ -83,7 +86,17 @@ export const usePageFallback = (args: TArgs) => {
     }
   }, [handleUpdateDescription, hasConnectionFailed]);
 
-  useAutoSave(handleUpdateDescription);
+  // Without a live server this is the only way edits are saved: save more often, and when the tab is hidden.
+  useAutoSave(handleUpdateDescription, LIVE_ENABLED ? undefined : NO_LIVE_AUTO_SAVE_INTERVAL);
+
+  useEffect(() => {
+    if (LIVE_ENABLED) return;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") void handleUpdateDescription();
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, [handleUpdateDescription]);
 
   return { isFetchingFallbackBinary };
 };

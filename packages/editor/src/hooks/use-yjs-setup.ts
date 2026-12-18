@@ -25,6 +25,8 @@ type UseYjsSetupArgs = {
   docId: string;
   serverUrl: string;
   authToken: string;
+  /** false: never open the WebSocket; the document is local and saved by the REST fallback */
+  liveEnabled?: boolean;
   onStateChange?: (state: CollaborationState) => void;
   options?: {
     maxConnectionAttempts?: number;
@@ -33,7 +35,7 @@ type UseYjsSetupArgs = {
 
 const DEFAULT_MAX_RETRIES = 3;
 
-export const useYjsSetup = ({ docId, serverUrl, authToken, onStateChange }: UseYjsSetupArgs) => {
+export const useYjsSetup = ({ docId, serverUrl, authToken, liveEnabled = true, onStateChange }: UseYjsSetupArgs) => {
   // Current collaboration stage
   const [stage, setStage] = useState<CollabStage>({ kind: "initial" });
 
@@ -58,6 +60,33 @@ export const useYjsSetup = ({ docId, serverUrl, authToken, onStateChange }: UseY
     isDisposedRef.current = false;
     forcedCloseSignalRef.current = false;
     stageRef.current = { kind: "initial" };
+
+    if (!liveEnabled) {
+      // No live server: keep the provider for its Y.Doc and awareness, but never connect.
+      // The "disconnected" stage hands saving to the REST fallback.
+      const offlineProvider = new HocuspocusProvider({
+        name: docId,
+        token: authToken,
+        url: serverUrl,
+        autoConnect: false,
+      } as ConstructorParameters<typeof HocuspocusProvider>[0]);
+      offlineProvider.configuration.websocketProvider.shouldConnect = false;
+      const newStage = {
+        kind: "disconnected" as const,
+        error: { type: "live-disabled" as const, message: "Live collaboration is disabled" },
+      };
+      stageRef.current = newStage;
+      setStage(newStage);
+      setYjsSession({ provider: offlineProvider, ydoc: offlineProvider.document });
+      return () => {
+        isDisposedRef.current = true;
+        try {
+          offlineProvider.destroy();
+        } catch (error) {
+          console.error(`Error destroying provider:`, error);
+        }
+      };
+    }
 
     const provider = new HocuspocusProvider({
       name: docId,
@@ -272,7 +301,7 @@ export const useYjsSetup = ({ docId, serverUrl, authToken, onStateChange }: UseY
 
       permanentlyStopProvider();
     };
-  }, [docId, serverUrl, authToken]);
+  }, [docId, serverUrl, authToken, liveEnabled]);
 
   // IndexedDB persistence lifecycle
   useEffect(() => {

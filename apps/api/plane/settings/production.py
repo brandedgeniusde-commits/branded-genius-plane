@@ -24,7 +24,11 @@ SCOUT_NAME = "Plane"
 
 LOG_DIR = os.path.join(BASE_DIR, "logs")  # noqa
 
-os.makedirs(LOG_DIR, exist_ok=True)
+# Serverless hosts (Vercel sets VERCEL=1) have a read-only filesystem: log to the console only.
+LOG_TO_FILE = os.environ.get("PLANE_LOG_TO_FILE", "0" if os.environ.get("VERCEL") else "1") == "1"
+
+if LOG_TO_FILE:
+    os.makedirs(LOG_DIR, exist_ok=True)
 
 # Logging configuration
 LOGGING = {
@@ -96,3 +100,7 @@ LOGGING = {
         },
     },
 }
+
+if not LOG_TO_FILE:
+    del LOGGING["handlers"]["file"]
+    LOGGING["loggers"]["plane.exception"]["handlers"] = ["console"]

@@ -23,19 +23,39 @@ export type TFileMetaData = TFileMetaDataLite & TFileEntityInfo;
 export type TFileSignedURLResponse = {
   asset_id: string;
   asset_url: string;
-  upload_data: {
-    url: string;
-    fields: {
-      "Content-Type": string;
-      key: string;
-      "x-amz-algorithm": string;
-      "x-amz-credential": string;
-      "x-amz-date": string;
-      policy: string;
-      "x-amz-signature": string;
-    };
-  };
+  upload_data: TFileUploadData;
 };
+
+/**
+ * Upload instructions from the API. A presigned POST (MinIO, S3) has no `method` and
+ * carries the policy in `fields`; a presigned PUT (Supabase Storage) has `method: "PUT"`,
+ * empty `fields` and the `headers` to send with the file as the request body.
+ */
+export type TFileUploadData =
+  | {
+      url: string;
+      method?: "POST";
+      fields: {
+        "Content-Type": string;
+        key: string;
+        "x-amz-algorithm": string;
+        "x-amz-credential": string;
+        "x-amz-date": string;
+        policy: string;
+        "x-amz-signature": string;
+      };
+    }
+  | {
+      url: string;
+      method: "PUT";
+      headers: Record<string, string>;
+      fields: Record<string, never>;
+    };
+
+/** Request to send to `upload_data.url`, built by `generateFileUploadPayload`. */
+export type TFileUploadPayload =
+  | { method: "POST"; body: FormData; headers: Record<string, string> }
+  | { method: "PUT"; body: File; headers: Record<string, string> };
 
 export type TDuplicateAssetData = {
   entity_id: string;

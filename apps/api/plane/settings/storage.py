@@ -19,6 +19,12 @@ from plane.utils.exception_logger import log_exception
 from storages.backends.s3boto3 import S3Boto3Storage
 
 
+def _label_xml_body(params, **kwargs):
+    """Supabase Storage parses a DeleteObjects body only when it is labelled as XML, which
+    botocore does not do; AWS S3 and MinIO accept the label as well."""
+    params["headers"].setdefault("Content-Type", "application/xml")
+
+
 class S3Storage(S3Boto3Storage):
     # FileField uploads send no canned ACL: an object keeps the bucket's default access
     # and is read through presigned URLs. Takes precedence over AWS_DEFAULT_ACL.
@@ -45,6 +51,14 @@ class S3Storage(S3Boto3Storage):
         self.aws_s3_endpoint_url = os.environ.get("AWS_S3_ENDPOINT_URL") or os.environ.get("MINIO_ENDPOINT_URL")
         # Use the SIGNED_URL_EXPIRATION environment variable for the expiration time (default: 3600 seconds)
         self.signed_url_expiration = int(os.environ.get("SIGNED_URL_EXPIRATION", "3600"))
+        # "post" (presigned POST policy, MinIO/S3) or "put" (presigned PUT, for S3-compatible
+        # stores without POST policies such as Supabase Storage)
+        self.upload_method = getattr(settings, "STORAGE_UPLOAD_METHOD", "post")
+        # "path" for endpoints that serve buckets under the path (Supabase Storage)
+        addressing_style = getattr(settings, "AWS_S3_ADDRESSING_STYLE", None)
+        client_config = {"signature_version": "s3v4"}
+        if addressing_style:
+            client_config["s3"] = {"addressing_style": addressing_style}
 
         def make_client(endpoint_url):
             return boto3.client(
@@ -53,7 +67,7 @@ class S3Storage(S3Boto3Storage):
                 aws_secret_access_key=self.aws_secret_access_key,
                 region_name=self.aws_region,
                 endpoint_url=endpoint_url,
-                config=boto3.session.Config(signature_version="s3v4"),
+                config=boto3.session.Config(**client_config),
             )
 
         # Presigned URLs make no network call, and with MinIO the signed URL must carry the host the
@@ -66,12 +80,25 @@ class S3Storage(S3Boto3Storage):
         # host taken from the request, so a forged Host header cannot redirect them or the signed credentials.
         # ponytail: with no configured endpoint, server calls still fall back to the request host.
         self.s3_client = make_client(self.aws_s3_endpoint_url or request_endpoint)
+        self.s3_client.meta.events.register("before-call.s3.DeleteObjects", _label_xml_body)
         self.presign_client = make_client(request_endpoint) if request_endpoint else self.s3_client
 
     def generate_presigned_post(self, object_name, file_type, file_size, expiration=None):
-        """Generate a presigned URL to upload an S3 object"""
+        """
+        Generate the upload instructions returned to clients as ``upload_data``.
+
+        POST (default): ``{"url", "fields"}`` for a multipart form upload under a POST policy
+        that limits size (1..file_size), type and key.
+
+        PUT (STORAGE_UPLOAD_METHOD=put): ``{"url", "method": "PUT", "headers", "fields": {}}``;
+        the client sends the file as the request body with ``headers``. The signature covers
+        Content-Type and Content-Length, so the upload must be exactly ``file_size`` bytes
+        (the size the client declared, capped at FILE_SIZE_LIMIT) of the declared type.
+        """
         if expiration is None:
             expiration = self.signed_url_expiration
+        if self.upload_method == "put":
+            return self._generate_presigned_put(object_name, file_type, file_size, expiration)
         fields = {"Content-Type": file_type}
 
         conditions = [
@@ -103,6 +130,26 @@ class S3Storage(S3Boto3Storage):
             return None
 
         return response
+
+    def _generate_presigned_put(self, object_name, file_type, file_size, expiration):
+        if object_name.startswith("${filename}"):
+            raise ValueError("Presigned PUT uploads need a concrete object key")
+        try:
+            url = self.presign_client.generate_presigned_url(
+                "put_object",
+                Params={
+                    "Bucket": self.aws_storage_bucket_name,
+                    "Key": object_name,
+                    "ContentType": file_type,
+                    "ContentLength": int(file_size),
+                },
+                ExpiresIn=expiration,
+                HttpMethod="PUT",
+            )
+        except ClientError as e:
+            log_exception(e)
+            return None
+        return {"url": url, "method": "PUT", "headers": {"Content-Type": file_type}, "fields": {}}
 
     def _get_content_disposition(self, disposition, filename=None):
         """Helper method to generate Content-Disposition header value"""

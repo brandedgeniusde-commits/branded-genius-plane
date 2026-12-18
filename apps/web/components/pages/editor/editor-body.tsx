@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { observer } from "mobx-react";
 // plane imports
-import { LIVE_BASE_PATH, LIVE_BASE_URL } from "@plane/constants";
+import { LIVE_BASE_PATH, LIVE_BASE_URL, LIVE_ENABLED } from "@plane/constants";
 import { CollaborativeDocumentEditorWithRef } from "@plane/editor";
 import type {
   CollaborationState,
@@ -98,6 +98,7 @@ function buildRealtimeConfig(webhookConnectionParams: TWebhookConnectionQueryPar
     // Construct realtime config
     return {
       url: WS_LIVE_URL.toString(),
+      enabled: LIVE_ENABLED,
     };
   } catch (error) {
     console.error("Error creating realtime config", error);
@@ -205,7 +206,10 @@ export const PageEditorBody = observer(function PageEditorBody(props: Props) {
 
         // Map collaboration stage to UI syncing status
         // Stage → UI mapping: disconnected → error | synced → synced | all others → syncing
-        if (state.stage.kind === "disconnected") {
+        if (state.stage.kind === "disconnected" && state.stage.error.type === "live-disabled") {
+          // No live server by design: saving goes through the REST API, which is not an error.
+          setSyncingStatus("synced");
+        } else if (state.stage.kind === "disconnected") {
           setSyncingStatus("error");
         } else if (state.stage.kind === "synced") {
           setSyncingStatus("synced");

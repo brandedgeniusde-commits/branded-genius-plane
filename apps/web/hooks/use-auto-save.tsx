@@ -9,7 +9,7 @@ import { debounce } from "lodash-es";
 
 const AUTO_SAVE_TIME = 30000;
 
-const useAutoSave = (handleSaveDescription: () => void) => {
+const useAutoSave = (handleSaveDescription: () => void, autoSaveInterval: number = AUTO_SAVE_TIME) => {
   const intervalIdRef = useRef<any>(null);
   const handleSaveDescriptionRef = useRef(handleSaveDescription);
 
@@ -26,14 +26,14 @@ const useAutoSave = (handleSaveDescription: () => void) => {
       } catch (error) {
         console.error("Autosave before manual save failed:", error);
       }
-    }, AUTO_SAVE_TIME);
+    }, autoSaveInterval);
 
     return () => {
       if (intervalIdRef.current) {
         clearInterval(intervalIdRef.current);
       }
     };
-  }, []);
+  }, [autoSaveInterval]);
 
   // Debounced save function for manual save (Ctrl+S or Cmd+S) and clearing the
   // interval for auto save and setting up the interval again
@@ -53,7 +53,7 @@ const useAutoSave = (handleSaveDescription: () => void) => {
           } catch (error) {
             console.error("Autosave after manual save failed:", error);
           }
-        }, AUTO_SAVE_TIME);
+        }, autoSaveInterval);
       }
     }, 500);
 
@@ -73,7 +73,7 @@ const useAutoSave = (handleSaveDescription: () => void) => {
     return () => {
       window.removeEventListener("keydown", handleSave);
     };
-  }, []);
+  }, [autoSaveInterval]);
 };
 
 export default useAutoSave;

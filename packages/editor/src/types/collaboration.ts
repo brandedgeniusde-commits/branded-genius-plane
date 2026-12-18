@@ -8,7 +8,9 @@ export type CollaborationError =
   | { type: "auth-failed"; message: string }
   | { type: "network-error"; message: string }
   | { type: "forced-close"; code: number; message: string }
-  | { type: "max-retries"; message: string };
+  | { type: "max-retries"; message: string }
+  // The deployment runs without the live server; edits are saved through the REST API.
+  | { type: "live-disabled"; message: string };
 
 /**
  * Single-stage state machine for collaboration lifecycle.

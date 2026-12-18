@@ -117,3 +117,12 @@ packages/i18n/src/types/keys.generated.ts
 
 # Local security notes (not for version control)
 /security/
+
+# Real environment files: only *.example templates are committed
+.env.*
+!.env.example
+*.env.*
+!*.env.example
+
+# Production database helper output (bin/production_db.py)
+apps/api/.production-*

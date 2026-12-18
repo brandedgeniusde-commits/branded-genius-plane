@@ -14,9 +14,31 @@ from plane.db.models.api import APIToken
 
 
 @pytest.fixture(scope="session")
-def django_db_setup(django_db_setup):  # noqa: F811
+def django_db_setup(django_db_setup, django_db_blocker):  # noqa: F811
     """Set up the Django database for the test session"""
-    pass
+    from django.conf import settings
+    from django.core.management import call_command
+
+    # CACHE_BACKEND=database keeps the cache in a table that migrations do not create.
+    if settings.CACHE_BACKEND == "database":
+        with django_db_blocker.unblock():
+            call_command("createcachetable", verbosity=0)
+
+
+@pytest.fixture(autouse=True)
+def _database_cache_access(request):
+    """
+    With CACHE_BACKEND=database every cache call is a query, including the autouse
+    fixtures that clear throttle keys before tests that do not use the database
+    themselves. Give those tests database access first (this fixture is defined above
+    them, so pytest runs it before them); with Redis nothing changes.
+    """
+    from django.conf import settings
+
+    if settings.CACHE_BACKEND == "database":
+        # Instantiate now even when the test asks for db itself: pytest would set it up later.
+        transactional = "transactional_db" in request.fixturenames or "live_server" in request.fixturenames
+        request.getfixturevalue("transactional_db" if transactional else "db")
 
 
 @pytest.fixture

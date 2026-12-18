@@ -14,6 +14,13 @@ from plane.settings.redis import redis_instance
 CA_BUNDLE = "/etc/plane/redis-ca.pem"
 
 
+@pytest.fixture(autouse=True)
+def _redis_cache_backend(settings, monkeypatch):
+    """These tests cover the Redis client; pin it when the suite runs with CACHE_BACKEND=database."""
+    settings.CACHE_BACKEND = "redis"
+    monkeypatch.setenv("CACHE_BACKEND", "redis")
+
+
 @pytest.fixture
 def redis_tls_env(monkeypatch):
     """Start each test with the Redis TLS env vars unset."""

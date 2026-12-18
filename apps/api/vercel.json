@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "django",
+  "functions": {
+    "plane/wsgi.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{plane/tests/**,tests/**,docs/**,**/__pycache__/**,**/*.pyc,.venv/**,Dockerfile.*,run_tests.*}"
+    }
+  }
+}

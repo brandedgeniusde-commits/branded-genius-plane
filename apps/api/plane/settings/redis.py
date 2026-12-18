@@ -7,6 +7,12 @@ from django.conf import settings
 
 
 def redis_instance():
+    # Without Redis (CACHE_BACKEND=database), use the Postgres-backed client with the same API.
+    if getattr(settings, "CACHE_BACKEND", "redis") == "database":
+        from plane.utils.db_redis import DatabaseRedis
+
+        return DatabaseRedis()
+
     # connect to redis
     if settings.REDIS_SSL and settings.REDIS_URL and settings.REDIS_URL.startswith("rediss://"):
         # Use the same URL parsing for TLS credentials, database and query options.

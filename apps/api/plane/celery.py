@@ -13,13 +13,8 @@ from pythonjsonlogger.json import JsonFormatter
 from celery.signals import after_setup_logger, after_setup_task_logger
 from celery.schedules import crontab, schedule
 
-# Module imports
-from plane.settings.redis import redis_instance
-
 # Set the default Django settings module for the 'celery' program.
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "plane.settings.production")
-
-ri = redis_instance()
 
 
 # Configurable metrics push interval (in minutes)
@@ -37,13 +32,16 @@ def _get_metrics_push_interval_minutes() -> int:
 
 METRICS_PUSH_INTERVAL_MINUTES = _get_metrics_push_interval_minutes()
 
-app = Celery("plane")
+# PlaneTask publishes to RabbitMQ, or to the Postgres task queue when TASK_QUEUE_BACKEND=database.
+app = Celery("plane", task_cls="plane.utils.task_queue:PlaneTask")
 
 # Using a string here means the worker will not have to
 # pickle the object when using Windows.
 app.config_from_object("django.conf:settings", namespace="CELERY")
 
-app.conf.beat_schedule = {
+# Built as a plain dict: reading app.conf at import time would load Django's settings
+# before manage.py can pick the database role (see plane.utils.database_url).
+BEAT_SCHEDULE = {
     # Intra day recurring jobs
     "check-every-five-minutes-to-send-email-notifications": {
         "task": "plane.bgtasks.email_notification_task.stack_email_notification",
@@ -65,10 +63,6 @@ app.conf.beat_schedule = {
     "check-every-day-to-archive-and-close": {
         "task": "plane.bgtasks.issue_automation_task.archive_and_close_old_issues",
         "schedule": crontab(hour=1, minute=0),  # UTC 01:00
-    },
-    "check-every-day-to-delete_exporter_history": {
-        "task": "plane.bgtasks.exporter_expired_task.delete_old_s3_link",
-        "schedule": crontab(hour=1, minute=30),  # UTC 01:30
     },
     "check-every-day-to-delete-file-asset": {
         "task": "plane.bgtasks.file_asset_task.delete_unuploaded_file_asset",
@@ -94,11 +88,32 @@ app.conf.beat_schedule = {
         "task": "plane.bgtasks.cleanup_task.delete_webhook_logs",
         "schedule": crontab(hour=3, minute=30),  # UTC 03:30
     },
+    # Expired export links. Upstream also scheduled this task at 01:30 under
+    # "check-every-day-to-delete_exporter_history"; one daily run is enough.
     "check-every-day-to-delete-exporter-history": {
         "task": "plane.bgtasks.exporter_expired_task.delete_old_s3_link",
         "schedule": crontab(hour=3, minute=45),  # UTC 03:45
     },
 }
+
+# Housekeeping for the Postgres-backed cache and task queue; scheduled only when they are in use.
+DATABASE_BACKEND_SCHEDULE = {
+    "check-every-hour-to-delete-expired-cache-entries": {
+        "task": "plane.bgtasks.task_queue_task.delete_expired_cache_entries",
+        "schedule": crontab(minute=10),  # Every hour at :10
+    },
+    "check-every-day-to-delete-finished-task-queue-jobs": {
+        "task": "plane.bgtasks.task_queue_task.delete_finished_task_queue_jobs",
+        "schedule": crontab(hour=4, minute=0),  # UTC 04:00
+    },
+}
+
+if os.environ.get("TASK_QUEUE_BACKEND", "celery").strip().lower() == "database" or (
+    os.environ.get("CACHE_BACKEND", "redis").strip().lower() == "database"
+):
+    BEAT_SCHEDULE.update(DATABASE_BACKEND_SCHEDULE)
+
+app.conf.beat_schedule = BEAT_SCHEDULE
 
 
 # Setup logging

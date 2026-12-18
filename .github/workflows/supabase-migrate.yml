@@ -1,0 +1,119 @@
+name: Supabase database migrations
+
+# Runs Django migrations against the Supabase database as the migration role
+# (plane_migrator). Manual only: nothing here runs on push or pull request.
+#
+# - "apply: false" (default): read-only connection check and the migration plan.
+# - "apply: true": also applies the migrations, creates the cache table and keeps the
+#   Supabase Data API out of the schema. Forward only; never drops data.
+#
+# Credentials come from the GitHub environment chosen below (see GITHUB_SECRETS_GUIDE.md).
+# Protect the "production" environment with required reviewers.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "GitHub environment holding the database credentials"
+        type: choice
+        options:
+          - production
+        default: production
+      apply:
+        description: "Apply the migrations (otherwise only check and show the plan)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: supabase-migrate-${{ inputs.environment }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  migrate:
+    name: migrate (${{ inputs.apply && 'apply' || 'plan only' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: ${{ inputs.environment }}
+    env:
+      DJANGO_SETTINGS_MODULE: plane.settings.production
+      PLANE_LOG_TO_FILE: "0"
+      CACHE_BACKEND: database
+      TASK_QUEUE_BACKEND: database
+      DB_HOST: ${{ vars.DB_HOST }}
+      DB_PORT: ${{ vars.DB_PORT }}
+      DB_NAME: ${{ vars.DB_NAME }}
+      DB_SCHEMA: ${{ vars.DB_SCHEMA }}
+      DB_SSLMODE: ${{ vars.DB_SSLMODE }}
+      # Application role: only for the read-only check that it cannot reach other tables.
+      DB_USER: ${{ vars.DB_USER }}
+      DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+      # Migration role: manage.py uses it for migrate, createcachetable and supabase_lockdown.
+      MIGRATION_DB_USER: ${{ vars.MIGRATION_DB_USER }}
+      MIGRATION_DB_PASSWORD: ${{ secrets.MIGRATION_DB_PASSWORD }}
+      PROTECTED_TABLES: ${{ vars.PROTECTED_TABLES }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Check required settings
+        run: |
+          missing=""
+          for name in DB_HOST DB_PORT DB_NAME DB_SCHEMA DB_SSLMODE DB_USER DB_PASSWORD MIGRATION_DB_USER MIGRATION_DB_PASSWORD; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing variables or secrets in the '${{ inputs.environment }}' environment:$missing"
+            exit 1
+          fi
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          version-file: "apps/api/pyproject.toml"
+          python-version: "3.12.12"
+          enable-cache: true
+          cache-dependency-glob: "apps/api/uv.lock"
+
+      - name: Install API dependencies
+        working-directory: apps/api
+        run: uv sync --locked --no-default-groups
+
+      - name: Read-only connection check (both roles)
+        working-directory: apps/api
+        run: uv run --no-sync python bin/check_database.py --from-environment
+
+      - name: Migration plan
+        working-directory: apps/api
+        run: uv run --no-sync python manage.py migrate --plan
+
+      - name: Apply migrations
+        if: inputs.apply
+        working-directory: apps/api
+        run: uv run --no-sync python manage.py migrate --noinput
+
+      - name: Create the cache table
+        if: inputs.apply
+        working-directory: apps/api
+        run: uv run --no-sync python manage.py createcachetable
+
+      - name: Keep the Supabase Data API out of the schema
+        if: inputs.apply
+        working-directory: apps/api
+        run: uv run --no-sync python manage.py supabase_lockdown
+
+      - name: Let postgres install the task queue SQL (supabase/sql/002, 003)
+        if: inputs.apply
+        working-directory: apps/api
+        run: uv run --no-sync python manage.py supabase_admin_access
+
+      - name: Confirm nothing is pending
+        if: inputs.apply
+        working-directory: apps/api
+        run: uv run --no-sync python manage.py migrate --check
+
+      - name: Verify tables, grants and schema (as the application role)
+        if: inputs.apply
+        working-directory: apps/api
+        run: uv run --no-sync python manage.py verify_plane_schema

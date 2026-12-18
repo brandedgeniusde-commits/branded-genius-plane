@@ -147,6 +147,7 @@ function CollaborativeDocumentEditor(props: ICollaborativeDocumentEditorProps) {
     <CollaborationProvider
       docId={id}
       serverUrl={realtimeConfig.url}
+      liveEnabled={realtimeConfig.enabled !== false}
       authToken={token}
       onStateChange={serverHandler?.onStateChange}
     >

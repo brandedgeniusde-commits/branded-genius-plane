@@ -35,7 +35,9 @@ class TestInvalidateCachePatternScan:
         cache.set("/api/users/me/workspaces/?a=1", "x")
         cache.set("/api/users/me/other/", "y")
 
-        with patch.object(type(caches["default"]), "keys", side_effect=AssertionError("KEYS must not be used")):
+        # create=True: the Postgres cache (CACHE_BACKEND=database) has no keys() at all.
+        keys_used = AssertionError("KEYS must not be used")
+        with patch.object(type(caches["default"]), "keys", side_effect=keys_used, create=True):
             invalidate_cache_directly(path="/api/users/me/workspaces/", user=False, request=_request(), multiple=True)
 
         assert cache.get("/api/users/me/workspaces/?a=1") is None

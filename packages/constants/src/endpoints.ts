@@ -19,6 +19,9 @@ export const SITES_URL = encodeURI(`${SPACE_BASE_URL}${SPACE_BASE_PATH}`);
 export const LIVE_BASE_URL = process.env.VITE_LIVE_BASE_URL || "";
 export const LIVE_BASE_PATH = process.env.VITE_LIVE_BASE_PATH || "";
 export const LIVE_URL = encodeURI(`${LIVE_BASE_URL}${LIVE_BASE_PATH}`);
+// "0"/"false" for deployments without the live server (e.g. Vercel + Supabase): pages are
+// then edited without real-time co-editing and saved through the REST API.
+export const LIVE_ENABLED = !["0", "false"].includes((process.env.VITE_LIVE_ENABLED || "").trim().toLowerCase());
 // Web App Base Url
 export const WEB_BASE_URL = process.env.VITE_WEB_BASE_URL || "";
 export const WEB_BASE_PATH = process.env.VITE_WEB_BASE_PATH || "";

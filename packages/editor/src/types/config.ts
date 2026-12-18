@@ -47,6 +47,8 @@ export type TUserDetails = {
 
 export type TRealtimeConfig = {
   url: string;
+  /** false when the deployment runs without the live collaboration server (no WebSocket is opened) */
+  enabled?: boolean;
 };
 
 export type IMarking = {

@@ -11,6 +11,9 @@ dependencies = [
     # postgres (the psycopg implementation comes from a group: psycopg-c in
     # production, psycopg-binary in dev/test)
     "psycopg==3.3.4",
+    # prebuilt wheel in every environment, so hosts without a compiler (Vercel) can run the
+    # API; psycopg still prefers psycopg-c where the production group installs it
+    "psycopg-binary==3.3.4",
     "dj-database-url==3.0.1",
     # redis
     "redis==5.0.4",
@@ -113,10 +116,20 @@ test = [
     "httpx==0.28.1",
 ]
 
+[tool.vercel]
+# Vercel Python Function entrypoint (the WSGI app; Vercel would otherwise prefer ASGI).
+entrypoint = "plane.wsgi:application"
+
+[tool.vercel.scripts]
+# Runs after dependencies are installed: migrations (opt-in), cache table, instance setup.
+build = "python bin/vercel_build.py"
+
 [tool.uv]
-# Every uv that touches uv.lock is this exact version: CI reads it via
+# Every uv that touches uv.lock is at least this version: CI reads it via
 # setup-uv's version-file, and the Dockerfiles pin the same image. Bump all together.
-required-version = "==0.12.21"
+# A minimum, not an exact pin: Vercel builds with its own newer uv and an exact pin makes
+# that uv refuse the project.
+required-version = ">=0.12.21"
 # The API is a Django app, not an installable package: uv only manages its
 # environment and never builds or installs the project itself.
 package = false

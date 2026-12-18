@@ -7,6 +7,7 @@
 from django.apps import apps
 from django.conf import settings
 from django.urls import include, path, re_path
+from plane.web.views import run_task_queue
 from drf_spectacular.views import (
     SpectacularAPIView,
     SpectacularRedocView,
@@ -16,6 +17,7 @@ from drf_spectacular.views import (
 handler404 = "plane.app.views.error_404.custom_404_view"
 
 urlpatterns = [
+    path("api/internal/tasks/run/", run_task_queue, name="run-task-queue"),
     path("api/", include("plane.app.urls")),
     path("api/public/", include("plane.space.urls")),
     path("api/instances/", include("plane.license.urls")),

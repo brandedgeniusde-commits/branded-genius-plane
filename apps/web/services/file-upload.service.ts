@@ -6,6 +6,7 @@
 
 import type { AxiosRequestConfig } from "axios";
 import axios from "axios";
+import type { TFileUploadPayload } from "@plane/types";
 // services
 import { APIService } from "@/services/api.service";
 
@@ -18,19 +19,20 @@ export class FileUploadService extends APIService {
 
   async uploadFile(
     url: string,
-    data: FormData,
+    payload: TFileUploadPayload,
     uploadProgressHandler?: AxiosRequestConfig["onUploadProgress"]
   ): Promise<void> {
     // oxlint-disable-next-line import/no-named-as-default-member -- CancelToken is accessed via the default export at runtime
     this.cancelSource = axios.CancelToken.source();
-    return this.post(url, data, {
-      headers: {
-        "Content-Type": "multipart/form-data",
-      },
+    const config: AxiosRequestConfig = {
+      headers: payload.headers,
       cancelToken: this.cancelSource.token,
       withCredentials: false,
       onUploadProgress: uploadProgressHandler,
-    })
+    };
+    const request =
+      payload.method === "PUT" ? this.put(url, payload.body, config) : this.post(url, payload.body, config);
+    return request
       .then((response) => response?.data)
       .catch((error) => {
         // oxlint-disable-next-line import/no-named-as-default-member -- isCancel is accessed via the default export at runtime

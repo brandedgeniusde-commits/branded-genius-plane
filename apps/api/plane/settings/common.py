@@ -16,11 +16,13 @@ from urllib.parse import urljoin
 import dj_database_url
 
 # Django imports
+from django.core.exceptions import ImproperlyConfigured
 from django.core.management.utils import get_random_secret_key
 from corsheaders.defaults import default_headers
 
 
 # Module imports
+from plane.utils.database_url import database_schema, runtime_database_url
 from plane.utils.url import is_valid_url
 
 
@@ -45,7 +47,7 @@ if SECRET_KEY in _INSECURE_SECRET_KEYS:
         "This makes your installation vulnerable to session forgery, CSRF bypass, and "
         "password-reset token forging. Set a unique SECRET_KEY before deploying to production. "
         "Generate one with: "
-        "python3 -c \"from django.utils.crypto import get_random_secret_key; print(get_random_secret_key())\""
+        'python3 -c "from django.utils.crypto import get_random_secret_key; print(get_random_secret_key())"'
     )
 
 # SECURITY WARNING: don't run with debug turned on in production!
@@ -75,9 +77,7 @@ for _cidr in _webhook_allowed_ips_raw.split(","):
 # Example: "silo,silo.namespace.svc.cluster.local,internal-api.lan"
 _webhook_allowed_hosts_raw = os.environ.get("WEBHOOK_ALLOWED_HOSTS", "")
 WEBHOOK_ALLOWED_HOSTS = [
-    _host.strip().rstrip(".").lower()
-    for _host in _webhook_allowed_hosts_raw.split(",")
-    if _host.strip()
+    _host.strip().rstrip(".").lower() for _host in _webhook_allowed_hosts_raw.split(",") if _host.strip()
 ]
 
 # Webhook disallowed domains — comma-separated hostnames. Webhooks targeting
@@ -86,9 +86,7 @@ WEBHOOK_ALLOWED_HOSTS = [
 # for self-hosted deployments; set to e.g. "plane.so" to block specific domains.
 _webhook_disallowed_domains_raw = os.environ.get("WEBHOOK_DISALLOWED_DOMAINS", "")
 WEBHOOK_DISALLOWED_DOMAINS = [
-    _d.strip().rstrip(".").lower()
-    for _d in _webhook_disallowed_domains_raw.split(",")
-    if _d.strip()
+    _d.strip().rstrip(".").lower() for _d in _webhook_disallowed_domains_raw.split(",") if _d.strip()
 ]
 
 # Allowed Hosts
@@ -231,10 +229,10 @@ SITE_ID = 1
 # User Model
 AUTH_USER_MODEL = "db.User"
 
-# Database
-if bool(os.environ.get("DATABASE_URL")):
-    # Parse database configuration from $DATABASE_URL
-    DATABASES = {"default": dj_database_url.config()}
+# Database: DATABASE_URL, else a URL built from DB_* (see plane.utils.database_url), else POSTGRES_*
+_runtime_database_url = runtime_database_url(os.environ)
+if _runtime_database_url:
+    DATABASES = {"default": dj_database_url.parse(_runtime_database_url)}
 else:
     DATABASES = {
         "default": {
@@ -247,6 +245,55 @@ else:
         }
     }
 
+
+def configure_database_connection(database, environ=None):
+    """
+    Apply connection settings for the database's pooler, chosen with DATABASE_POOL_MODE.
+
+    - "" (default): Django's defaults; nothing changes for existing installs.
+    - "transaction": a transaction-mode pooler such as PgBouncer or Supabase's pooler on
+      port 6543, the right choice for serverless hosts that open many short connections.
+      Prepared statements and server-side cursors do not survive a pooler that hands each
+      transaction a different server connection, so both are turned off.
+    - "session": a session-mode pooler or a direct connection (Supabase port 5432).
+
+    DATABASE_CONN_MAX_AGE (seconds) keeps connections open between requests in
+    session mode; it is forced to 0 in transaction mode.
+    """
+    environ = os.environ if environ is None else environ
+    mode = environ.get("DATABASE_POOL_MODE", "").strip().lower()
+    if mode not in ("", "session", "transaction"):
+        _logger.warning("DATABASE_POOL_MODE: ignoring unknown value %r", mode)
+        mode = ""
+    try:
+        conn_max_age = max(int(environ.get("DATABASE_CONN_MAX_AGE", "0") or 0), 0)
+    except ValueError:
+        _logger.warning("DATABASE_CONN_MAX_AGE: ignoring invalid value %r", environ.get("DATABASE_CONN_MAX_AGE"))
+        conn_max_age = 0
+
+    if mode == "transaction":
+        database["CONN_MAX_AGE"] = 0
+        database["DISABLE_SERVER_SIDE_CURSORS"] = True
+        database.setdefault("OPTIONS", {})["prepare_threshold"] = None
+    elif conn_max_age:
+        database["CONN_MAX_AGE"] = conn_max_age
+        database["CONN_HEALTH_CHECKS"] = True
+
+    # DB_SCHEMA: plane.db sets search_path on each new connection. Not in transaction mode,
+    # where a SET would stay on a pooled server connection: there the role's own default
+    # search_path (ALTER ROLE ... SET search_path) must name the schema.
+    schema = database_schema(environ)
+    if schema and mode != "transaction":
+        database["PLANE_SEARCH_PATH"] = schema
+    return database
+
+
+try:
+    DATABASE_SCHEMA = database_schema(os.environ)
+except ValueError as error:
+    raise ImproperlyConfigured(str(error)) from error
+
+configure_database_connection(DATABASES["default"])
 
 if os.environ.get("ENABLE_READ_REPLICA", "0") == "1":
     if bool(os.environ.get("DATABASE_READ_REPLICA_URL")):
@@ -261,6 +308,7 @@ if os.environ.get("ENABLE_READ_REPLICA", "0") == "1":
             "HOST": os.environ.get("POSTGRES_READ_REPLICA_HOST"),
             "PORT": os.environ.get("POSTGRES_READ_REPLICA_PORT", "5432"),
         }
+    configure_database_connection(DATABASES["replica"])
 
     # Database Routers
     DATABASE_ROUTERS = ["plane.utils.core.dbrouters.ReadReplicaRouter"]
@@ -293,7 +341,23 @@ def _redis_ssl_kwargs(url=None):
 
 REDIS_SSL_KWARGS = _redis_ssl_kwargs(REDIS_URL)
 
-if REDIS_SSL:
+# "redis" (default) or "database": keep the cache, rate limits and sign-in codes in
+# Postgres for hosts without Redis (Vercel + Supabase). Run `manage.py createcachetable`.
+CACHE_BACKEND = os.environ.get("CACHE_BACKEND", "redis").strip().lower() or "redis"
+if CACHE_BACKEND not in ("redis", "database"):
+    raise ImproperlyConfigured(f"CACHE_BACKEND must be 'redis' or 'database', not {CACHE_BACKEND!r}")
+
+if CACHE_BACKEND == "database":
+    CACHES = {
+        "default": {
+            "BACKEND": "plane.utils.db_cache.PlaneDatabaseCache",
+            "LOCATION": os.environ.get("CACHE_TABLE", "plane_cache"),
+            # Culling deletes arbitrary rows, sign-in codes included; expired rows are
+            # removed by the scheduled delete_expired_cache_entries task instead.
+            "OPTIONS": {"MAX_ENTRIES": 10_000_000},
+        }
+    }
+elif REDIS_SSL:
     CACHES = {
         "default": {
             "BACKEND": "django_redis.cache.RedisCache",
@@ -369,6 +433,13 @@ AWS_DEFAULT_ACL = "public-read"
 AWS_QUERYSTRING_AUTH = False
 AWS_S3_FILE_OVERWRITE = False
 AWS_S3_ENDPOINT_URL = os.environ.get("AWS_S3_ENDPOINT_URL", None) or os.environ.get("MINIO_ENDPOINT_URL", None)
+# "post" (default): presigned POST policy uploads (MinIO, AWS S3). "put": presigned PUT
+# uploads, for S3-compatible stores without POST policies (Supabase Storage).
+STORAGE_UPLOAD_METHOD = os.environ.get("STORAGE_UPLOAD_METHOD", "post").strip().lower() or "post"
+if STORAGE_UPLOAD_METHOD not in ("post", "put"):
+    raise ImproperlyConfigured(f"STORAGE_UPLOAD_METHOD must be 'post' or 'put', not {STORAGE_UPLOAD_METHOD!r}")
+# "path" or "virtual"; Supabase Storage's S3 endpoint needs "path". Unset keeps boto3's default.
+AWS_S3_ADDRESSING_STYLE = os.environ.get("AWS_S3_ADDRESSING_STYLE", "").strip().lower() or None
 if AWS_S3_ENDPOINT_URL and USE_MINIO:
     parsed_url = urlparse(os.environ.get("WEB_URL", "http://localhost"))
     AWS_S3_CUSTOM_DOMAIN = f"{parsed_url.netloc}/{AWS_STORAGE_BUCKET_NAME}"
@@ -414,7 +485,25 @@ CELERY_IMPORTS = (
     # background tasks
     "plane.bgtasks.logger_task",
     "plane.bgtasks.webhook_task",
+    # Postgres cache and task queue housekeeping
+    "plane.bgtasks.task_queue_task",
 )
+
+# Task transport: "celery" (default, RabbitMQ + Celery worker/beat) or "database" (Postgres
+# task_queue table, run by POST /api/internal/tasks/run/ or `manage.py run_task_queue`).
+TASK_QUEUE_BACKEND = os.environ.get("TASK_QUEUE_BACKEND", "celery").strip().lower() or "celery"
+if TASK_QUEUE_BACKEND not in ("celery", "database"):
+    raise ImproperlyConfigured(f"TASK_QUEUE_BACKEND must be 'celery' or 'database', not {TASK_QUEUE_BACKEND!r}")
+# Shared secret for the task runner endpoint; the endpoint is disabled while it is empty.
+TASK_QUEUE_SECRET = os.environ.get("TASK_QUEUE_SECRET", "")
+# Seconds one runner invocation keeps claiming jobs (keep well under the function timeout).
+TASK_QUEUE_RUN_SECONDS = int(os.environ.get("TASK_QUEUE_RUN_SECONDS", "50"))
+# Seconds a claimed job is leased; must exceed the function timeout so a live job is never run twice.
+TASK_QUEUE_LEASE_SECONDS = int(os.environ.get("TASK_QUEUE_LEASE_SECONDS", "900"))
+# Claims per job before a job whose runner keeps dying is marked failed.
+TASK_QUEUE_MAX_ATTEMPTS = int(os.environ.get("TASK_QUEUE_MAX_ATTEMPTS", "3"))
+# Days finished jobs are kept (failed ones twice as long).
+TASK_QUEUE_RETENTION_DAYS = int(os.environ.get("TASK_QUEUE_RETENTION_DAYS", "7"))
 
 FILE_SIZE_LIMIT = int(os.environ.get("FILE_SIZE_LIMIT", 5242880))
 

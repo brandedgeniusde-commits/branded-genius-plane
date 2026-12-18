@@ -23,6 +23,7 @@ interface TestProvider extends EventEmitter {
     };
   };
   destroy: Mock;
+  options: Record<string, unknown>;
 }
 
 const testState = vi.hoisted(() => ({ providers: [] as TestProvider[] }));
@@ -41,7 +42,7 @@ vi.mock("@hocuspocus/provider", async () => {
         this.removeAllListeners();
       });
 
-      constructor() {
+      constructor(public options: Record<string, unknown>) {
         super();
         testState.providers.push(this);
       }
@@ -61,8 +62,8 @@ let root: Root;
 let container: HTMLDivElement;
 let session: ReturnType<typeof useYjsSetup>;
 
-function Harness({ docId }: { docId: string }) {
-  session = useYjsSetup({ docId, serverUrl: "ws://localhost/live", authToken: "test-token" });
+function Harness({ docId, liveEnabled }: { docId: string; liveEnabled?: boolean }) {
+  session = useYjsSetup({ docId, serverUrl: "ws://localhost/live", authToken: "test-token", liveEnabled });
   return null;
 }
 
@@ -130,5 +131,24 @@ describe("collaboration forced disconnection", () => {
     });
     expect(session?.state.stage).toEqual({ kind: "reconnecting", attempt: 1 });
     expect(provider.configuration.websocketProvider.shouldConnect).toBe(true);
+  });
+});
+
+describe("collaboration without a live server", () => {
+  it("never connects and reports the live-disabled stage", async () => {
+    await act(() => root.render(createElement(Harness, { docId: "offline-wiki", liveEnabled: false })));
+
+    const provider = testState.providers[testState.providers.length - 1];
+    expect(provider.options).toMatchObject({ name: "offline-wiki", autoConnect: false });
+    expect(provider.configuration.websocketProvider.shouldConnect).toBe(false);
+    expect(session?.state.stage).toMatchObject({ kind: "disconnected", error: { type: "live-disabled" } });
+    // The document is usable at once: the REST fallback loads and saves it.
+    expect(session?.state.isDocReady).toBe(true);
+
+    await act(() => {
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(provider.configuration.websocketProvider.connect).not.toHaveBeenCalled();
   });
 });
