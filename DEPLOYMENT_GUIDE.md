@@ -91,6 +91,8 @@ Dashboard → Storage → **S3 Connection** → create an access key. You get th
 
 Check: `https://<api>/` returns `{"status": "OK"}`.
 
+**Region:** `regions` in [apps/api/vercel.json](apps/api/vercel.json) must be the Vercel region next to the Supabase database (`syd1` for `ap-southeast-2`). Each request makes many database round trips: from Vercel's default region in Washington, every API call took 4 to 6 seconds.
+
 ### The task runner on Vercel
 
 | Limit             | Value                                                                                                | Why it fits                                                                                                                                                                       |

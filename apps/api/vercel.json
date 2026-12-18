@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "django",
+  "regions": ["syd1"],
   "functions": {
     "plane/wsgi.py": {
       "maxDuration": 300,
