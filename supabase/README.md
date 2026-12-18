@@ -20,12 +20,12 @@ Storage, or any cron job not named `plane-*`.
 2. Store the runner URL in Vault (SQL editor, as `postgres`):
 
    ```sql
-   select vault.create_secret('https://tasks-api.brandedgenius.de/api/internal/tasks/run/', 'plane_task_runner_url');
+   select vault.create_secret('https://plane-api-rho.vercel.app/api/internal/tasks/run/', 'plane_task_runner_url');
    ```
 
    To change it later: `select vault.update_secret(id, '<new url>') from vault.secrets where name = 'plane_task_runner_url';`
-   The trailing slash is required. The URL is the API project's custom domain, not a
-   `*.vercel.app` address (those are behind Vercel's deployment protection).
+   The trailing slash is required. The URL is the API project's production domain, not the
+   generated address of one deployment (those are behind Vercel's deployment protection).
 
 3. Paste and run `002`, then `003`.
 4. Check: `bin/production_db.py health`.
